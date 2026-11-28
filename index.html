@@ -44,7 +44,7 @@ async function init(){
   map=L.map('map',{zoomControl:true});
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);
   const line=L.polyline(course.coords,{color:'#1e6fd9',weight:5,opacity:.75}).addTo(map);
-  map.fitBounds(line.getBounds(),{padding:[20,20]});
+  const fit=()=>{map.invalidateSize();map.fitBounds(line.getBounds(),{padding:[20,20]})};fit();setTimeout(fit,400);window.addEventListener('resize',fit);
   L.marker([course.start.lat,course.start.lng],{icon:ico('#2e9e4f',14)}).bindTooltip('START 大磯西IC付近 0km').addTo(map);
   L.marker([course.finish.lat,course.finish.lng],{icon:ico('#111',14)}).bindTooltip('FINISH 大磯プリンスホテル 42.195km').addTo(map);
   course.kms.forEach(k=>L.marker([k.lat,k.lng],{icon:L.divIcon({className:'',html:`<div class="lbl">${k.km}km</div>`,iconSize:[34,16],iconAnchor:[17,8]})}).addTo(map));
