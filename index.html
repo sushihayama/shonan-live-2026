@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>湘南国際マラソン2026 いまどこマップ</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:#222}
+#wrap{display:flex;flex-direction:column;height:100%}
+#info{padding:8px 12px;background:#0b3d5c;color:#fff;font-size:14px;line-height:1.45}
+#info .big{font-size:18px;font-weight:700}
+#info .row{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:2px}
+#info .pos{color:#9fe3a8;font-weight:700}#info .neg{color:#ffb4a8;font-weight:700}
+#info small{opacity:.8}
+#map{flex:1;min-height:260px}
+#foot{padding:3px 10px;font-size:11px;color:#555;background:#f4f4f4}
+.dot{border-radius:50%;border:2px solid #fff;box-shadow:0 0 3px #0008}
+.pulse{animation:p 1.6s infinite}@keyframes p{0%{box-shadow:0 0 0 0 #e5393588}100%{box-shadow:0 0 0 18px #e5393500}}
+.lbl{background:#fff;border:1px solid #888;border-radius:4px;padding:0 3px;font-size:11px;white-space:nowrap}
+</style></head><body><div id="wrap">
+<div id="info"><div class="big">読み込み中…</div></div>
+<div id="map"></div>
+<div id="foot">地図 © OpenStreetMap contributors / コース: 第21回湘南国際マラソン公式コース図 / 位置は30分ごとの更新・推定で、数分〜数十分ずれることがあります</div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const BASE=window.DATA_BASE||'';
+const $=id=>document.getElementById(id);
+const hm=(d)=>d.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tokyo'});
+const pace=(s)=>Math.floor(s/60)+':'+String(Math.round(s%60)).padStart(2,'0');
+let map,course,layerPts,planMarker,started=false;
+async function j(u){const r=await fetch(BASE+u+'?_='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error(u);return r.json()}
+function ico(c,sz,extra){return L.divIcon({className:'',html:`<div class="dot ${extra||''}" style="width:${sz}px;height:${sz}px;background:${c}"></div>`,iconSize:[sz,sz],iconAnchor:[sz/2,sz/2]})}
+function posAt(km){ // コース上でkm地点の座標(行きは近似でなく累積距離で補間)
+  const s=km*1000,c=course.cum;let lo=0,hi=c.length-1;
+  while(hi-lo>1){const m=(lo+hi)>>1;(c[m]<s?lo=m:hi=m)}
+  const u=(s-c[lo])/((c[hi]-c[lo])||1),a=course.coords[lo],b=course.coords[hi];return [a[0]+u*(b[0]-a[0]),a[1]+u*(b[1]-a[1])]}
+async function init(){
+  course=await j('course.json');
+  map=L.map('map',{zoomControl:true});
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);
+  const line=L.polyline(course.coords,{color:'#1e6fd9',weight:5,opacity:.75}).addTo(map);
+  map.fitBounds(line.getBounds(),{padding:[20,20]});
+  L.marker([course.start.lat,course.start.lng],{icon:ico('#2e9e4f',14)}).bindTooltip('START 大磯西IC付近 0km').addTo(map);
+  L.marker([course.finish.lat,course.finish.lng],{icon:ico('#111',14)}).bindTooltip('FINISH 大磯プリンスホテル 42.195km').addTo(map);
+  course.kms.forEach(k=>L.marker([k.lat,k.lng],{icon:L.divIcon({className:'',html:`<div class="lbl">${k.km}km</div>`,iconSize:[34,16],iconAnchor:[17,8]})}).addTo(map));
+  course.gates.forEach(g=>L.circleMarker([g.lat,g.lng],{radius:4,color:'#b45f06',fillColor:'#f6b26b',fillOpacity:1,weight:1}).bindTooltip(`第${g.n}関門 ${g.km}km 閉鎖${g.close}`).addTo(map));
+  layerPts=L.layerGroup().addTo(map);
+  await refresh(); setInterval(refresh,60000);
+}
+async function refresh(){
+  let d; try{d=await j('live.json')}catch(e){return}
+  layerPts.clearLayers();
+  const el=$('info'),P=d.points||[],raceStart=new Date(d.race_start);
+  const planStart=new Date(d.plan_start);
+  const upd=hm(new Date(d.updated));
+  if(!P.length){
+    const now=new Date();
+    el.innerHTML=now<raceStart
+      ?`<div class="big">🏃 スタート前</div><div class="row"><span>12/6(日) 9:00 号砲 / 目標 5:30:00 / 位置は30分ごとに更新します</span></div>`
+      :`<div class="big">🏃 レース中（位置を取得待ち）</div><div class="row"><span>次の更新までお待ちください</span></div>`;
+    return}
+  const last=P[P.length-1];
+  // 軌跡: 直前の点どうしをコース上でつなぐ(コース線に沿わせる)
+  for(let i=1;i<P.length;i++){
+    const a=P[i-1].km,b=P[i].km;if(b<=a)continue;const seg=[];
+    for(let k=a;k<b;k+=0.1)seg.push(posAt(k));seg.push(posAt(b));
+    L.polyline(seg,{color:'#e53935',weight:6,opacity:.9}).addTo(layerPts)}
+  P.forEach((p,i)=>{
+    const isLast=i===P.length-1,t=hm(new Date(p.t));
+    const m=L.marker([p.lat,p.lng],{icon:ico(isLast?'#e53935':'#ff8a65',isLast?20:12,isLast?'pulse':'')}).addTo(layerPts);
+    m.bindTooltip(`${t} 約${p.km.toFixed(1)}km`,{permanent:!isLast&&(P.length<=12||i%2===0),direction:'top',offset:[0,-6]});
+    if(isLast&&p.acc>30)L.circle([p.lat,p.lng],{radius:p.acc,color:'#e53935',weight:1,fillOpacity:.08}).addTo(layerPts);
+  });
+  // 5:30ペースの計算上の位置(最新の点の時刻に、5:30で走っていたらいるはずの場所)
+  const pp=posAt(Math.min(last.plan_km,42.195));
+  L.marker(pp,{icon:ico('#fdd835',14),zIndexOffset:-100}).bindTooltip(`5:30ペースの計算上の位置 ${hm(new Date(last.t))}に約${last.plan_km.toFixed(1)}km`).addTo(layerPts);
+  const dm=Math.round(Math.abs(last.delta_sec)/60),ahead=last.delta_sec>=0;
+  const fin=d.status==='finished';
+  const delta=dm===0?'<span class="pos">ほぼ5:30ペースどおり</span>':ahead?`<span class="pos">${dm}分の貯金</span>`:`<span class="neg">${dm}分の借金</span>`;
+  el.innerHTML=
+   `<div class="big">${fin?'🏁 ゴール！':'🏃 いま'} ${fin?'':`約${last.km.toFixed(1)}km 地点`}</div>`+
+   `<div class="row"><span>${hm(new Date(last.t))} に通過（推定・約${last.km.toFixed(1)}km）</span><span>5:30ペース比 ${delta}</span></div>`+
+   `<div class="row">${fin?`<span>ゴール ${hm(new Date(last.t))} ごろ</span>`:(last.est_finish?`<span>このペースなら予想ゴール <b>${hm(new Date(last.est_finish))}</b>ごろ</span>`:'<span>予想ゴールは2km過ぎから表示</span>')}`+
+   (last.pace_sec_km?`<span>直前の区間ペース ${pace(last.pace_sec_km)}/km</span>`:'')+
+   `<span><small>基準: ${hm(planStart)}スタート / 5:30:00で一定ペースの計算上の地点</small></span><span><small>更新 ${upd}</small></span></div>`;
+}
+init();
+</script></body></html>
